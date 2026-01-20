@@ -1,4 +1,4 @@
-// backend/src/routes/ranking.js
+// backend/src/routes/ranking.js - NAPRAWIONY (POBIERA AVATAR Z BAZY)
 
 const express = require("express");
 const prisma = require("../prismaClient");
@@ -7,13 +7,18 @@ const router = express.Router();
 // GET /api/ranking - Pobiera ranking użytkowników
 router.get("/", async (req, res) => {
   try {
-    // 1. Pobieramy wszystkich użytkowników (tylko ID i nazwę)
+    console.log('📊 GET /api/ranking - pobieranie rankingu...');
+    
+    // 1. Pobieramy wszystkich użytkowników (z avatarem!)
     const users = await prisma.user.findMany({
       select: {
         id: true,
         username: true,
+        avatar: true,  // 🔑 KLUCZOWE - pobierz avatar z bazy!
       }
     });
+
+    console.log(`✅ Pobrano ${users.length} użytkowników`);
 
     // 2. Dla każdego użytkownika liczymy punkty (tak samo jak w /me)
     // Używamy Promise.all, żeby policzyć to równolegle dla wszystkich
@@ -47,19 +52,23 @@ router.get("/", async (req, res) => {
         username: user.username,
         points: totalPoints,
         level: level,
-        // Generujemy awatar (pierwsza litera)
-        avatar: user.username.charAt(0).toUpperCase()
+        avatar: user.avatar || user.username.charAt(0).toUpperCase()  // 🔑 Z BAZY, fallback na inicjał
       };
     }));
 
     // 3. Sortujemy od największej liczby punktów
     rankingData.sort((a, b) => b.points - a.points);
 
+    console.log(`✅ Ranking wyliczony. Top 3:`);
+    rankingData.slice(0, 3).forEach((u, idx) => {
+      console.log(`  ${idx + 1}. ${u.username} - ${u.points} pkt, avatar: "${u.avatar}"`);
+    });
+
     // 4. Wysyłamy gotową listę
     res.json(rankingData);
 
   } catch (error) {
-    console.error("Błąd rankingu:", error);
+    console.error("❌ Błąd rankingu:", error);
     res.status(500).json({ error: "Błąd serwera przy pobieraniu rankingu" });
   }
 });
