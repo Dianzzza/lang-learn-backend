@@ -11,6 +11,7 @@ const flashcardsRoutes = require("./routes/flashcards");
 const quizzesRoutes = require("./routes/quizzes");
 //const { test } = require("./prismaClient");
 const testsRoutes = require("./routes/tests");
+const rankingRoutes = require("./routes/ranking");
 
 const app = express();
 const port = process.env.PORT || 4000;
@@ -38,6 +39,9 @@ app.use("/api/quizzes", quizzesRoutes);
 
 //Testy
 app.use("/api/tests", testsRoutes);
+
+//Ranking
+app.use("/api/ranking", rankingRoutes);
 
 // --------------------
 // Test zdrowia serwera
