@@ -1,4 +1,11 @@
-// backend/src/routes/auth.js
+/**
+ * @file auth.js
+ * @brief Router obsługujący autentykację i profil użytkownika.
+ *
+ * Moduł zawiera endpointy do logowania, rejestracji oraz pobierania
+ * danych o aktualnie zalogowanym użytkowniku (w tym statystyk).
+ * Wykorzystuje JWT do zabezpieczania tras.
+ */
 
 const express = require("express");
 const bcrypt = require("bcryptjs");
@@ -11,6 +18,20 @@ const authMiddleware = require("../../middleware/auth");
 const router = express.Router();
 
 // --- LOGOWANIE ---
+
+/**
+ * @brief Loguje użytkownika i zwraca token JWT.
+ * * Weryfikuje dane logowania (email i hasło). Jeśli są poprawne, generuje
+ * token JWT ważny przez 7 dni.
+ * * @route POST /api/auth/login
+ * @param {object} req - Obiekt żądania Express.
+ * @param {string} req.body.email - Adres email użytkownika.
+ * @param {string} req.body.password - Hasło użytkownika (tekst jawny).
+ * @param {object} res - Obiekt odpowiedzi Express.
+ * @returns {object} JSON zawierający token oraz podstawowe dane użytkownika.
+ * @throws {400} Jeśli dane są błędne lub użytkownik nie istnieje.
+ * @throws {500} W przypadku błędu serwera.
+ */
 router.post("/login", async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -34,6 +55,21 @@ router.post("/login", async (req, res) => {
 });
 
 // --- REJESTRACJA ---
+
+/**
+ * @brief Rejestruje nowego użytkownika w systemie.
+ * * Sprawdza, czy użytkownik o podanym emailu lub nazwie już istnieje.
+ * Hashuje hasło przed zapisaniem do bazy danych.
+ * * @route POST /api/auth/register
+ * @param {object} req - Obiekt żądania Express.
+ * @param {string} req.body.username - Unikalna nazwa użytkownika.
+ * @param {string} req.body.email - Unikalny adres email.
+ * @param {string} req.body.password - Hasło do konta.
+ * @param {object} res - Obiekt odpowiedzi Express.
+ * @returns {object} Komunikat o sukcesie (Status 201).
+ * @throws {400} Jeśli brakuje danych lub użytkownik już istnieje.
+ * @throws {500} W przypadku błędu serwera.
+ */
 router.post("/register", async (req, res) => {
   try {
     const { username, email, password } = req.body;
@@ -59,6 +95,27 @@ router.post("/register", async (req, res) => {
 // =========================================================
 // PANCERNY ENDPOINT /ME (Dla Dashboardu)
 // =========================================================
+
+/**
+ * @brief Pobiera dane profilowe i statystyki zalogowanego użytkownika.
+ * * Endpoint chroniony middlewarem autentykacji. Oblicza statystyki użytkownika
+ * (punkty, dni z rzędu, dzisiejsze lekcje) na podstawie danych z powiązanych tabel
+ * (QuizAttempt, UserFlashcard, Test). Zawiera mechanizm "fail-safe", który
+ * zwraca dane użytkownika nawet jeśli obliczanie statystyk się nie powiedzie.
+ * * @route GET /api/auth/me
+ * @middleware authMiddleware - Wymaga poprawnego tokena JWT.
+ * @param {object} req - Obiekt żądania (zdekodowany user w req.user).
+ * @param {object} res - Obiekt odpowiedzi.
+ * @returns {object} Obiekt zawierający:
+ * - id, username, email
+ * - points (suma punktów)
+ * - streak_days (dni nauki z rzędu)
+ * - today_lessons (liczba dzisiejszych aktywności)
+ * - level (wyliczony poziom)
+ * @throws {401} Jeśli brak autoryzacji.
+ * @throws {404} Jeśli użytkownik nie istnieje w bazie.
+ * @throws {500} W przypadku krytycznego błędu serwera.
+ */
 router.get("/me", authMiddleware, async (req, res) => {
   try {
     if (!req.user || !req.user.id) {
@@ -76,6 +133,12 @@ router.get("/me", authMiddleware, async (req, res) => {
     if (!user) return res.status(404).json({ message: "Użytkownik nie istnieje" });
 
     // 2. Bezpieczne liczenie statystyk
+    /**
+     * @typedef {object} Stats
+     * @property {number} points - Całkowita liczba punktów.
+     * @property {number} today_lessons - Liczba lekcji wykonanych dzisiaj.
+     * @property {number} streak_days - Aktualna seria dni (mockowana na 1).
+     */
     let stats = {
       points: 0,
       today_lessons: 0,

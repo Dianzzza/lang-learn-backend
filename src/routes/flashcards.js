@@ -1,3 +1,13 @@
+/**
+ * @file flashcards.js
+ * @brief Router zarządzający fiszkami oraz postępami nauki użytkownika.
+ *
+ * Moduł ten udostępnia pełne API (CRUD) dla fiszek.
+ * Obsługuje dwa główne konteksty:
+ * 1. Zarządzanie fiszkami (tworzenie, edycja, usuwanie własnych fiszek).
+ * 2. Tryb nauki (pobieranie fiszek do nauki, aktualizacja statusów "learned"/"repeat").
+ */
+
 const express = require("express");
 const { PrismaClient } = require("@prisma/client");
 const authMiddleware = require("../../middleware/auth");
@@ -6,6 +16,22 @@ const router = express.Router();
 const prisma = new PrismaClient();
 
 // GET /api/flashcards/user?categoryId=1 – tylko fiszki zalogowanego użytkownika
+
+/**
+ * @brief Pobiera listę fiszek stworzonych przez zalogowanego użytkownika.
+ *
+ * Służy do widoku "Moje Fiszki", gdzie użytkownik zarządza dodaną przez siebie treścią.
+ * Nie zwraca fiszek globalnych.
+ *
+ * @route GET /api/flashcards/user
+ * @middleware authMiddleware
+ *
+ * @param {object} req - Obiekt żądania.
+ * @param {number} req.query.categoryId - ID kategorii, z której pobrać fiszki.
+ * @param {object} res - Obiekt odpowiedzi.
+ * @returns {object[]} Lista obiektów fiszek (tylko te, gdzie `ownerId` == `userId`).
+ * @throws {400} Brak parametru categoryId.
+ */
 router.get("/user", authMiddleware, async (req, res) => {
   try {
     const { categoryId } = req.query;
@@ -35,6 +61,25 @@ router.get("/user", authMiddleware, async (req, res) => {
 });
 
 // GET /api/flashcards?categoryId=1&includePrivate=true – globalne + prywatne (do nauki)
+
+/**
+ * @brief Pobiera fiszki do trybu nauki.
+ *
+ * Endpoint ten realizuje złożoną logikę filtrowania:
+ * 1. Pobiera fiszki globalne dla danej kategorii.
+ * 2. Opcjonalnie dołącza fiszki prywatne użytkownika (`includePrivate=true`).
+ * 3. Dołącza informacje o postępie (`userProgress`).
+ * 4. **Filtruje wynik**: usuwa fiszki, które są już oznaczone jako "learned" (nauczone).
+ *
+ * @route GET /api/flashcards
+ * @middleware authMiddleware
+ *
+ * @param {object} req - Obiekt żądania.
+ * @param {number} req.query.categoryId - ID kategorii.
+ * @param {string} [req.query.includePrivate="false"] - Czy uwzględniać prywatne fiszki ("true"/"false").
+ * @returns {object[]} Lista przetworzonych fiszek ze statusem:
+ * - `status`: "learned" | "repeat" | "none"
+ */
 router.get("/", authMiddleware, async (req, res) => {
   try {
     const { categoryId, includePrivate } = req.query;
@@ -51,6 +96,7 @@ router.get("/", authMiddleware, async (req, res) => {
       categoryId: Number(categoryId),
     };
 
+    // Warunek OR: Fiszka jest globalna LUB jest własnością usera (jeśli includePrivate)
     const orConditions = [{ isGlobal: true }];
 
     if (includePrivate === "true" && userId) {
@@ -87,7 +133,7 @@ router.get("/", authMiddleware, async (req, res) => {
         front: card.front,
         back: card.back,
         categoryId: card.categoryId,
-        // opcjonalnie możesz dodać status do frontu:
+        // Mapowanie stanu z bazy na status dla frontendu
         status: card.userProgress?.[0]
           ? card.userProgress[0].learned
             ? "learned"
@@ -104,6 +150,19 @@ router.get("/", authMiddleware, async (req, res) => {
 });
 
 // POST /api/flashcards – tworzenie fiszki w bazie
+
+/**
+ * @brief Tworzy nową fiszkę.
+ *
+ * Jeśli flaga `isGlobal` jest ustawiona na `true`, pole `ownerId` pozostaje `null` (fiszka publiczna).
+ * W przeciwnym razie `ownerId` przyjmuje ID zalogowanego użytkownika.
+ *
+ * @route POST /api/flashcards
+ * @param {string} req.body.front - Treść na awersie (np. słówko angielskie).
+ * @param {string} req.body.back - Treść na rewersie (np. tłumaczenie).
+ * @param {number} req.body.categoryId - ID kategorii.
+ * @param {boolean} [req.body.isGlobal=false] - Czy fiszka ma być widoczna dla wszystkich.
+ */
 router.post("/", authMiddleware, async (req, res) => {
   try {
     const userId = req.user.id;
@@ -140,6 +199,19 @@ router.post("/", authMiddleware, async (req, res) => {
 });
 
 // PUT /api/flashcards/:id – aktualizacja fiszki użytkownika
+
+/**
+ * @brief Edytuje istniejącą fiszkę.
+ *
+ * @attention Użytkownik może edytować tylko własne fiszki (`ownerId` musi się zgadzać).
+ *
+ * @route PUT /api/flashcards/:id
+ * @param {number} req.params.id - ID edytowanej fiszki.
+ * @param {string} req.body.front - Nowa treść awersu.
+ * @param {string} req.body.back - Nowa treść rewersu.
+ * @returns {object} Zaktualizowany obiekt fiszki.
+ * @throws {404} Jeśli fiszka nie istnieje lub nie należy do użytkownika.
+ */
 router.put("/:id", authMiddleware, async (req, res) => {
   try {
     const userId = req.user.id;
@@ -172,6 +244,16 @@ router.put("/:id", authMiddleware, async (req, res) => {
 });
 
 // DELETE /api/flashcards/:id – usunięcie fiszki użytkownika
+
+/**
+ * @brief Usuwa fiszkę.
+ *
+ * Operacja nieodwracalna. Wymaga, aby użytkownik był właścicielem fiszki.
+ *
+ * @route DELETE /api/flashcards/:id
+ * @param {number} req.params.id - ID fiszki do usunięcia.
+ * @returns {void} Status 204 No Content.
+ */
 router.delete("/:id", authMiddleware, async (req, res) => {
   try {
     const userId = req.user.id;
@@ -196,6 +278,20 @@ router.delete("/:id", authMiddleware, async (req, res) => {
 });
 
 // PATCH /api/flashcards/:id/status – ustaw status fiszki dla użytkownika
+
+/**
+ * @brief Aktualizuje status nauki dla konkretnej fiszki (UserFlashcard).
+ *
+ * Endpoint tworzy (jeśli nie istnieje) lub aktualizuje wpis w tabeli `UserFlashcard`.
+ * Pozwala oznaczyć fiszkę jako:
+ * - `learned`: Fiszka nauczona.
+ * - `repeat`: Fiszka do powtórki.
+ * - `none`: Reset statusu (usuwa wpis `UserFlashcard`).
+ *
+ * @route PATCH /api/flashcards/:id/status
+ * @param {number} req.params.id - ID fiszki.
+ * @param {string} req.body.status - Nowy status ("repeat" | "learned" | "none").
+ */
 router.patch("/:id/status", authMiddleware, async (req, res) => {
   try {
     const userId = req.user.id;
@@ -261,7 +357,15 @@ router.patch("/:id/status", authMiddleware, async (req, res) => {
 });
 
 // POST /api/flashcards/reset – zresetuj statusy w danej kategorii dla użytkownika
-// body: { categoryId: number }
+
+/**
+ * @brief Resetuje postęp nauki w całej kategorii.
+ *
+ * Usuwa wszystkie rekordy `UserFlashcard` powiązane z daną kategorią dla zalogowanego użytkownika.
+ *
+ * @route POST /api/flashcards/reset
+ * @param {number} req.body.categoryId - ID kategorii do zresetowania.
+ */
 router.post("/reset", authMiddleware, async (req, res) => {
   try {
     const userId = req.user.id;
@@ -292,6 +396,17 @@ router.post("/reset", authMiddleware, async (req, res) => {
 });
 
 // GET /api/flashcards/stats?categoryId=1
+
+/**
+ * @brief Pobiera proste statystyki dla kategorii.
+ *
+ * Zwraca ogólną liczbę dostępnych fiszek (globalne + prywatne) oraz liczbę unikalnych użytkowników,
+ * którzy podjęli naukę w tej kategorii.
+ *
+ * @route GET /api/flashcards/stats
+ * @param {number} req.query.categoryId - ID kategorii.
+ * @returns {object} Obiekt { totalCards, uniqueUsers }.
+ */
 router.get("/stats", authMiddleware, async (req, res) => {
   try {
     const { categoryId } = req.query;

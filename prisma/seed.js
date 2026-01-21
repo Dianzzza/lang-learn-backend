@@ -1,20 +1,51 @@
-// prisma/seed.js
+/**
+ * @file seed.js
+ * @brief Skrypt inicjalizujący dane w bazie danych (Seeding).
+ *
+ * Skrypt ten wykorzystuje Prisma Client do wypełnienia bazy danych podstawowymi danymi
+ * niezbędnymi do działania aplikacji. Tworzy kategorie, fiszki, quizy oraz szablony testów.
+ * Używa operacji `upsert`, aby uniknąć duplikowania danych przy wielokrotnym uruchomieniu.
+ */
+
 const { PrismaClient } = require("@prisma/client");
+
+/**
+ * Instancja klienta Prisma do komunikacji z bazą danych.
+ */
 const prisma = new PrismaClient();
 
+/**
+ * Główna funkcja wykonująca proces seedowania bazy danych.
+ *
+ * @async
+ * @returns {Promise<void>} Obietnica, która rozwiązuje się po zakończeniu seedowania.
+ */
 async function main() {
+  // =========================
+  // KATEGORIE
+  // =========================
+  /**
+   * Tworzenie lub aktualizacja kategorii "Fruits" (Owoce).
+   * Używa upsert, aby zapewnić idempotencję skryptu.
+   */
   const fruits = await prisma.category.upsert({
     where: { name: "Fruits" },
     update: {},
     create: { name: "Fruits" },
   });
 
+  /**
+   * Tworzenie lub aktualizacja kategorii "Animals" (Zwierzęta).
+   */
   const animals = await prisma.category.upsert({
     where: { name: "Animals" },
     update: {},
     create: { name: "Animals" },
   });
 
+  /**
+   * Tworzenie lub aktualizacja kategorii "Home" (Dom).
+   */
   const home = await prisma.category.upsert({
     where: { name: "Home" },
     update: {},
@@ -22,8 +53,13 @@ async function main() {
   });
 
   // =========================
-  // FLASHCARDS (bez duplikatów)
+  // FLASHCARDS (Fiszki)
   // =========================
+  /**
+   * Masowe tworzenie fiszek dla zdefiniowanych kategorii.
+   * Flaga `skipDuplicates: true` zapobiega błędom przy ponownym uruchomieniu,
+   * jeśli fiszki o unikalnych kluczach już istnieją.
+   */
   await prisma.flashcard.createMany({
     data: [
       { front: "apple", back: "jabłko", isGlobal: true, categoryId: fruits.id },
@@ -108,8 +144,12 @@ async function main() {
   });
 
   // =========================
-  // QUIZZES (bez duplikatów) - wymaga @@unique([categoryId, question])
+  // QUIZZES
   // =========================
+  /**
+   * Tablica obiektów definiująca pytania do quizów.
+   * Każdy obiekt zawiera ID kategorii, treść pytania, poprawną odpowiedź i polskie tłumaczenie.
+   */
   const quizzes = [
     {
       categoryId: fruits.id,
@@ -295,6 +335,10 @@ async function main() {
     },
   ];
 
+  /**
+   * Iteracja po tablicy quizów i zapis do bazy.
+   * Używa klucza unikalnego `categoryId_question`, aby uniknąć duplikatów.
+   */
   for (const q of quizzes) {
     await prisma.quiz.upsert({
       where: {
@@ -312,8 +356,12 @@ async function main() {
   }
 
   // =========================
-  // TEST TEMPLATES (bez duplikatów) - wymaga @@unique([categoryId, sentence])
+  // TEST TEMPLATES
   // =========================
+  /**
+   * Tablica obiektów definiująca szablony testów (zdania z lukami).
+   * Wymaga unikalnego klucza @@unique([categoryId, sentence]) w modelu Prisma.
+   */
   const templates = [
     // FRUITS
     {
@@ -502,6 +550,10 @@ async function main() {
     },
   ];
 
+  /**
+   * Iteracja po tablicy szablonów testów i zapis do bazy.
+   * Używa klucza unikalnego `categoryId_sentence`.
+   */
   for (const t of templates) {
     await prisma.testTemplate.upsert({
       where: {
@@ -518,6 +570,10 @@ async function main() {
   console.log("Seeding finished.");
 }
 
+/**
+ * Uruchomienie funkcji main z obsługą błędów.
+ * Na koniec rozłącza klienta Prisma.
+ */
 main()
   .catch((e) => {
     console.error(e);

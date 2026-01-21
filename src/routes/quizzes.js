@@ -1,3 +1,13 @@
+/**
+ * @file quizzes.js
+ * @brief Router do obsługi mechaniki quizów.
+ *
+ * Moduł odpowiedzialny za:
+ * 1. Pobieranie dostępnych kategorii quizów wraz z licznikami pytań.
+ * 2. Generowanie dynamicznych sesji quizowych (losowanie pytań i odpowiedzi).
+ * 3. Zapisywanie wyników użytkownika (próby).
+ */
+
 const express = require("express");
 const { PrismaClient } = require("@prisma/client");
 const authenticateToken = require("../../middleware/auth");
@@ -5,8 +15,20 @@ const authenticateToken = require("../../middleware/auth");
 const router = express.Router();
 const prisma = new PrismaClient();
 
+/**
+ * Zbiór dozwolonych poziomów trudności.
+ * @const {Set<string>}
+ */
 const ALLOWED_DIFFICULTIES = new Set(["easy", "medium", "hard"]);
 
+// --- FUNKCJE POMOCNICZE ---
+
+/**
+ * Losuje kolejność elementów w tablicy (algorytm Fisher-Yates).
+ *
+ * @param {Array} arr - Tablica wejściowa.
+ * @returns {Array} Nowa, przetasowana tablica.
+ */
 function shuffle(arr) {
   const a = [...arr];
   for (let i = a.length - 1; i > 0; i--) {
@@ -16,16 +38,37 @@ function shuffle(arr) {
   return a;
 }
 
+/**
+ * Bezpiecznie parsuje wartość do liczby całkowitej.
+ *
+ * @param {any} value - Wartość do sparsowania.
+ * @returns {number|null} Liczba całkowita lub null, jeśli wartość jest nieprawidłowa.
+ */
 function parseIntParam(value) {
   const n = Number(value);
   return Number.isInteger(n) ? n : null;
 }
 
+/**
+ * Sprawdza, czy podany poziom trudności jest obsługiwany.
+ *
+ * @param {string} value - Poziom trudności (np. 'easy').
+ * @returns {string|null} Znormalizowany ciąg znaków lub null.
+ */
 function validateDifficulty(value) {
   const d = String(value || "").toLowerCase();
   return ALLOWED_DIFFICULTIES.has(d) ? d : null;
 }
 
+/**
+ * Określa liczbę opcji odpowiedzi w zależności od trudności.
+ *
+ * @param {string} difficulty - Poziom trudności ('easy', 'medium', 'hard').
+ * @returns {number} Liczba opcji (łącznie z poprawną).
+ * - easy: 2 opcje
+ * - medium: 3 opcje
+ * - hard: 4 opcje
+ */
 function difficultyToOptionCount(difficulty) {
   switch (difficulty) {
     case "easy":
@@ -39,7 +82,18 @@ function difficultyToOptionCount(difficulty) {
   }
 }
 
-// GET /api/quizzes/categories  -> kategorie + liczba pytań
+// --- ENDPOINTY ---
+
+// GET /api/quizzes/categories
+
+/**
+ * @brief Pobiera listę kategorii wraz z liczbą dostępnych pytań quizowych.
+ *
+ * Używa agregacji (`groupBy`), aby wydajnie policzyć pytania przypisane do każdej kategorii.
+ *
+ * @route GET /api/quizzes/categories
+ * @returns {object[]} Tablica obiektów zawierających id, nazwę i liczbę pytań.
+ */
 router.get("/categories", async (req, res) => {
   try {
     const categories = await prisma.category.findMany({
@@ -68,7 +122,26 @@ router.get("/categories", async (req, res) => {
   }
 });
 
-// GET /api/quizzes/session?categoryId=1&difficulty=easy&limit=10
+// GET /api/quizzes/session
+
+/**
+ * @brief Generuje nową sesję quizu (zestaw pytań).
+ *
+ * Logika generowania:
+ * 1. Pobiera wszystkie pytania z danej kategorii.
+ * 2. Losuje N pytań (zgodnie z `limit`).
+ * 3. Dla każdego pytania generuje błędne odpowiedzi (dystraktory), pobierając
+ * losowe słówka z **innych** pytań w tej samej kategorii.
+ * 4. Miesza odpowiedzi i zwraca indeks poprawnej.
+ *
+ * @route GET /api/quizzes/session
+ * @param {number} req.query.categoryId - ID kategorii.
+ * @param {string} req.query.difficulty - Poziom ('easy'/'medium'/'hard').
+ * @param {number} [req.query.limit=10] - Liczba pytań w sesji (max 50).
+ * @returns {object} Obiekt sesji zawierający ustawienia oraz tablicę pytań (`questions`).
+ * @throws {400} Błędne parametry wejściowe.
+ * @throws {404} Kategoria nie istnieje.
+ */
 router.get("/session", async (req, res) => {
   try {
     const categoryId = parseIntParam(req.query.categoryId);
@@ -105,6 +178,7 @@ router.get("/session", async (req, res) => {
     const optionCount = difficultyToOptionCount(difficulty);
     const wrongNeeded = optionCount - 1;
 
+    // Pobranie bazy pytań dla kategorii
     const all = await prisma.quiz.findMany({
       where: { categoryId },
       select: {
@@ -119,8 +193,10 @@ router.get("/session", async (req, res) => {
       return res.json({ categoryId, difficulty, optionCount, questions: [] });
     }
 
+    // Losowanie pytań do sesji
     const picked = shuffle(all).slice(0, Math.min(limit, all.length));
 
+    // Generowanie odpowiedzi (poprawna + losowe błędne z tej samej puli)
     const questions = picked.map((q) => {
       const pool = all
         .filter((x) => x.id !== q.id)
@@ -155,7 +231,24 @@ router.get("/session", async (req, res) => {
   }
 });
 
-// POST /api/quizzes/attempts  -> zapis minimalnego wyniku (wymaga tokena)
+// POST /api/quizzes/attempts
+
+/**
+ * @brief Zapisuje wynik zakończonego quizu.
+ *
+ * Tworzy rekord w tabeli `QuizAttempt`. Służy do śledzenia postępów
+ * i obliczania statystyk (punkty, ranking).
+ *
+ * @route POST /api/quizzes/attempts
+ * @middleware authenticateToken
+ * @param {object} req.body
+ * @param {number} req.body.categoryId - ID kategorii.
+ * @param {string} req.body.difficulty - Poziom trudności.
+ * @param {number} req.body.score - Uzyskany wynik.
+ * @param {number} req.body.maxScore - Maksymalny możliwy wynik.
+ * @param {number} [req.body.durationSec] - Czas trwania quizu w sekundach.
+ * @returns {object} ID utworzonej próby { id: number }.
+ */
 router.post("/attempts", authenticateToken, async (req, res) => {
   try {
     const userId = req.user?.id;
